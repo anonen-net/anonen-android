@@ -99,7 +99,6 @@ class AnonenApp : Application() {
             baseUrl = BuildConfig.ANONEN_CLOUD_URL,
             client = httpClient,
             clientId = clientId,
-            plainUpload = DevFeaturesProvider.instance.plainUpload(),
         )
     }
     val cloudModels: AnonenCloudModels by lazy { AnonenCloudModels(cloudClient, SystemClock::elapsedRealtime) }

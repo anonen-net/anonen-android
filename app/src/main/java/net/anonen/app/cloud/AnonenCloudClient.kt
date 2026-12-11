@@ -15,6 +15,7 @@ import net.anonen.app.cloud.sealed.SealedException
 import net.anonen.app.cloud.sealed.SealedWire
 import net.anonen.app.cloud.sealed.VerifiedEnclave
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -27,25 +28,10 @@ import kotlin.math.roundToInt
 
 internal const val ANONEN_CLIENT_HEADER = "X-Anonen-Client"
 
-fun interface PlainUpload {
-    fun transcribe(
-        client: AnonenCloudClient,
-        accessToken: String,
-        audio: AudioUpload,
-        model: String,
-        language: String?,
-        timeoutSecs: Long?,
-        cancel: TranscribeCancelController?,
-        requestId: String,
-        removeFillers: Boolean,
-    ): TranscribeResponse
-}
-
 class AnonenCloudClient(
     private val baseUrl: String,
     private val client: OkHttpClient,
     private val clientId: String = "",
-    private val plainUpload: PlainUpload? = null,
 ) {
     private val warmClient: OkHttpClient by lazy {
         client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
@@ -95,19 +81,50 @@ class AnonenCloudClient(
                 removeFillers,
             )
         }
+        return transcribePlain(accessToken, audio, modelId, language, timeoutSecs, cancel, requestId, removeFillers)
+    }
 
-        val plain = plainUpload ?: throw GatewayError(0, "seal_unavailable", body = "")
-        return plain.transcribe(
-            this,
-            accessToken,
-            audio,
-            modelId,
-            language,
-            timeoutSecs,
-            cancel,
-            requestId,
-            removeFillers,
-        )
+    private fun transcribePlain(
+        accessToken: String,
+        audio: AudioUpload,
+        model: String,
+        language: String?,
+        timeoutSecs: Long?,
+        cancel: TranscribeCancelController?,
+        requestId: String,
+        removeFillers: Boolean,
+    ): TranscribeResponse {
+        val form =
+            MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(
+                    "file",
+                    audio.fileName,
+                    audio.bytes.toRequestBody(audio.mimeType.toMediaType()),
+                )
+                .addFormDataPart("request_id", requestId)
+                .addFormDataPart("model", model)
+        if (!language.isNullOrBlank() && language != "auto") {
+            form.addFormDataPart("language", language)
+        }
+
+        if (removeFillers) {
+            form.addFormDataPart("remove_fillers", "true")
+        }
+        val request =
+            Request.Builder()
+                .url(endpoint("/v1/transcribe"))
+                .identify()
+                .header("Authorization", "Bearer $accessToken")
+                .post(form.build())
+                .build()
+
+        val outcome = execute(request, timeoutSecs, cancel)
+        val body = outcome.body.decodeToString()
+        if (!outcome.successful) {
+            throw parseGatewayError(outcome.code, body)
+        }
+        return parseTranscribe(outcome.code, body)
     }
 
     private fun transcribeSealed(

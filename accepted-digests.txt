@@ -2,9 +2,10 @@
 # one `sha256:` + 64-hex digest per line. `#` starts a comment.
 #
 # The app compares the attested submods.container.image_digest against this
-# list and refuses to seal -- so refuses to send -- when the running image is
-# not on it. An empty list accepts nothing, not everything, and the Gradle
-# build stops a release whose list is empty or misspelt.
+# list and refuses to seal -- and to send -- when a genuine enclave runs an
+# image that is not on it. A server that offers no attestation, or whose
+# attestation cannot be fetched or verified, gets the audio over HTTPS without
+# the seal. An empty list accepts no image, and the Gradle build warns about it.
 #
 # This is a committed file, not a .env entry, on purpose: the value travels
 # with the code, so a checkout that carries the check also carries the list,

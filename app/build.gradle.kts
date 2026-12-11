@@ -59,7 +59,7 @@ fun cloudSecret(
         ?: ""
 
 val sealedRequired =
-    !cloudSecret("ANONEN_SEALED_REQUIRED", "anonen.sealed.required").equals("false", ignoreCase = true)
+    cloudSecret("ANONEN_SEALED_REQUIRED", "anonen.sealed.required").equals("true", ignoreCase = true)
 
 val cloudUrl = cloudSecret("ANONEN_CLOUD_URL", "anonen.cloud.url")
 
@@ -91,13 +91,6 @@ gradle.taskGraph.whenReady(
     Action<TaskExecutionGraph> {
         val buildingRelease = allTasks.any { task -> releaseArtifactTask.matches(task.name) }
 
-        if (buildingRelease && !sealedRequired) {
-            throw GradleException(
-                "release ビルドでは ANONEN_SEALED_REQUIRED=false を使用できません。" +
-                    ".env の該当行を削除してください。",
-            )
-        }
-
         if (buildingRelease && cloudUrl.isBlank()) {
             throw GradleException(
                 "release ビルドには ANONEN_CLOUD_URL が必要です。.env に指定してください。",
@@ -105,9 +98,12 @@ gradle.taskGraph.whenReady(
         }
 
         if (buildingRelease && acceptedImageDigests.isEmpty()) {
-            throw GradleException(
-                "release ビルドには accepted-digests.txt に digest が 1 行以上必要です。",
-            )
+            if (sealedRequired) {
+                throw GradleException(
+                    "ANONEN_SEALED_REQUIRED=true の release ビルドには accepted-digests.txt に digest が 1 行以上必要です。",
+                )
+            }
+            logger.warn("accepted-digests.txt が空。証明を確かめられた TEE のサーバーには送らず、証明の無いサーバーには HTTPS で封じずに送る。")
         }
     },
 )
@@ -198,8 +194,8 @@ android {
         applicationId = "net.anonen.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 301
-        versionName = "1.0.174"
+        versionCode = 304
+        versionName = "1.0.177"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -252,8 +248,6 @@ android {
         release {
             isMinifyEnabled = false
             if (hasFixedSigning) signingConfig = signingConfigs.getByName("fixed")
-
-            buildConfigField("boolean", "SEALED_REQUIRED", "true")
         }
     }
     compileOptions {

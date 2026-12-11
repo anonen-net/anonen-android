@@ -31,6 +31,8 @@ interface EnclaveKeys {
 
     val lastRefusalWasUnknownImage: Boolean
 
+    val lastRefusalWasNoAttestation: Boolean get() = false
+
     val knownOutdated: Boolean get() = false
 }
 
@@ -86,6 +88,11 @@ class EnclaveKeyProvider(
 
     @Volatile private var unknownImage = false
 
+    @Volatile private var noAttestation = false
+
+    override val lastRefusalWasNoAttestation: Boolean
+        get() = noAttestation
+
     override val lastRefusalWasUnknownImage: Boolean
         get() = unknownImage
 
@@ -126,12 +133,20 @@ class EnclaveKeyProvider(
 
     override fun reacquire(): VerifiedEnclave? {
         cached.set(null)
+
+        unsupportedUntilSeconds = 0L
         return fetchAndCache(updatesRefusal = true)
     }
 
     private fun fetchAndVerify(updatesRefusal: Boolean): VerifiedEnclave? {
-        if (updatesRefusal) unknownImage = false
-        if (nowSeconds() < unsupportedUntilSeconds) return null
+        if (updatesRefusal) {
+            unknownImage = false
+            noAttestation = false
+        }
+        if (nowSeconds() < unsupportedUntilSeconds) {
+            if (updatesRefusal) noAttestation = true
+            return null
+        }
         lastFetchStartedAtSeconds.set(nowSeconds())
         val nonce = SealedWire.newClientNonce()
         val body =
@@ -143,6 +158,11 @@ class EnclaveKeyProvider(
             }.getOrElse {
                 if (it is AttestationUnsupported) {
                     unsupportedUntilSeconds = nowSeconds() + UNSUPPORTED_COOLDOWN_SECONDS
+
+                    recordOutdated(seen = false)
+
+                    cached.set(null)
+                    if (updatesRefusal) noAttestation = true
                     DiagnosticsLog.log(
                         "封緘: このサーバーは封緘に未対応（${UNSUPPORTED_COOLDOWN_SECONDS}秒は試さない）",
                     )
@@ -232,7 +252,7 @@ class EnclaveKeyProvider(
     companion object {
         const val TIMEOUT_SECONDS = 10L
 
-        const val UNSUPPORTED_COOLDOWN_SECONDS = 300L
+        const val UNSUPPORTED_COOLDOWN_SECONDS = 600L
 
         const val REUSE_SECONDS = 3000L
 

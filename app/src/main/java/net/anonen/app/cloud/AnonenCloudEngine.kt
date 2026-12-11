@@ -113,16 +113,19 @@ class AnonenCloudEngine(
             DiagnosticsLog.log("転写中断: ユーザーキャンセル（封緘鍵の検証中）")
             throw java.io.InterruptedIOException("transcribe cancelled by user")
         }
+        if (enclave == null && enclaveKeys?.lastRefusalWasUnknownImage == true) {
+            DiagnosticsLog.log("転写中止: サーバーのイメージを受理できない — アプリが古い")
+            throw GatewayError(0, "seal_outdated", body = "")
+        }
         if (enclave == null && sealedRequired) {
-            if (enclaveKeys?.lastRefusalWasUnknownImage == true) {
-                DiagnosticsLog.log("転写中止: サーバーのイメージを受理できない — アプリが古い")
-                throw GatewayError(0, "seal_outdated", body = "")
-            }
             DiagnosticsLog.log("転写中止: 封じる鍵を確認できず（SEALED_REQUIRED）")
             throw GatewayError(0, "seal_unavailable", body = "")
         }
 
-        val sealedOnce = enclave != null
+        var sealedOnce = enclave != null
+        if (enclave == null) DiagnosticsLog.log("封緘: 鍵なし — 封じずに HTTPS で送る")
+
+        var sealRequestRetried = false
 
         for (attempt in 0 until MAX_ATTEMPTS) {
             if (attempt > 0 && lastError != null) {
@@ -158,6 +161,12 @@ class AnonenCloudEngine(
                     }
                     staleRetried = true
                     val renewed = enclaveKeys?.reacquire()
+                    if (renewed == null && !sealedRequired && enclaveKeys?.lastRefusalWasNoAttestation == true) {
+                        DiagnosticsLog.log("封緘: 封緘の無いサーバーに替わった — 封じずに HTTPS で送り直す")
+                        enclave = null
+                        sealedOnce = false
+                        continue
+                    }
                     if (renewed == null) {
                         if (enclaveKeys?.lastRefusalWasUnknownImage == true) {
                             DiagnosticsLog.log("転写中止: 鍵の取り直しに失敗（受理できないイメージ — アプリが古い）")
@@ -176,6 +185,23 @@ class AnonenCloudEngine(
                 if (e.isSealBroken) {
                     DiagnosticsLog.log("転写中止: 応答が封じられていない（${e.code}）")
                     throw e
+                }
+                if (e.isSealedRequired && !sealedOnce) {
+                    if (sealRequestRetried) throw e
+                    sealRequestRetried = true
+                    val renewed = enclaveKeys?.reacquire()
+                    if (renewed == null) {
+                        if (enclaveKeys?.lastRefusalWasUnknownImage == true) {
+                            DiagnosticsLog.log("転写中止: 封緘が必要と言われたが、受理できないイメージ — アプリが古い")
+                            throw GatewayError(0, "seal_outdated_after_send", body = "")
+                        }
+                        DiagnosticsLog.log("転写中止: 封緘が必要と言われたが、鍵を確認できず")
+                        throw e
+                    }
+                    DiagnosticsLog.log("封緘: サーバーが封緘を求めた — 鍵を取り直して封じて送り直す")
+                    enclave = renewed
+                    sealedOnce = true
+                    continue
                 }
                 if (e.isSealedRequired && sealedOnce) {
                     DiagnosticsLog.log("転写中止: 封を剥がされた疑い（sealed_required）")

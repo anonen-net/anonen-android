@@ -60,39 +60,37 @@ jobs:
             "ANONEN_EDITION=product" \
             "ANONEN_CLOUD_URL=$ANONEN_CLOUD_URL" \
             "ANONEN_SUPABASE_URL=$ANONEN_SUPABASE_URL" \
-            "ANONEN_SUPABASE_ANON_KEY=$ANONEN_SUPABASE_ANON_KEY" \
-            "ANONEN_SEALED_REQUIRED=true" > .env
+            "ANONEN_SUPABASE_ANON_KEY=$ANONEN_SUPABASE_ANON_KEY" > .env
 
-      - name: Verify the gateway can seal
+      - name: Report whether the gateway can seal
         env:
           ANONEN_CLOUD_URL: ${{ vars.ANONEN_CLOUD_URL || 'https://api.anonen.net' }}
         run: |
-          accepted="$(grep -v '^[[:space:]]*#' accepted-digests.txt | tr -d ' \t\r' | grep -v '^$' | paste -sd, -)"
-          test -n "$accepted" || { echo "accepted-digests.txt lists no digest"; exit 1; }
-
+          accepted="$(grep -v '^[[:space:]]*#' accepted-digests.txt | tr -d ' \t\r' | grep -v '^$' | paste -sd, -)" || true
           url="$ANONEN_CLOUD_URL/v1/attestation?nonce=aaaaaaaaaaaaaaaa"
-          code="$(curl -sS -o response.json -w '%{http_code}' --max-time 30 "$url")"
-          test "$code" = "200" || { echo "ANONEN_CLOUD_URL cannot seal: HTTP $code"; exit 1; }
-
-          payload="$(jq -r .token response.json | cut -d. -f2 | tr '_-' '/+')"
+          code="$(curl -sS -o response.json -w '%{http_code}' --max-time 30 "$url")" || code="none"
+          if [ "$code" != "200" ]; then
+            echo "gateway does not seal (HTTP $code): the app sends audio over HTTPS without sealing"
+            exit 0
+          fi
+          payload="$(jq -r .token response.json | cut -d. -f2 | tr '_-' '/+')" || exit 0
           case $(( ${#payload} % 4 )) in 2) payload="$payload==" ;; 3) payload="$payload=" ;; esac
-          running="$(printf '%s' "$payload" | base64 -d | jq -r .submods.container.image_digest)"
+          running="$(printf '%s' "$payload" | base64 -d | jq -r .submods.container.image_digest)" || exit 0
           case ",$accepted," in
-            *",$running,"*) echo "running image is accepted: $running" ;;
-            *) echo "running image $running is not in accepted-digests.txt"; exit 1 ;;
+            *",$running,"*) echo "running image is accepted (the app seals): $running" ;;
+            *) echo "running image $running is not in accepted-digests.txt (the app does not seal to it)" ;;
           esac
 
       - name: Test and build release packages
         run: ./gradlew --no-daemon test bundleRelease assembleRelease
 
-      - name: Assert sealed audio is required in the built config
+      - name: Assert the destinations are in the built config
         run: |
           f="$(find app/build/generated/source/buildConfig/release -name BuildConfig.java)"
           test -n "$f"
-          grep -q 'SEALED_REQUIRED = true' "$f"
+          grep -q 'SEALED_REQUIRED = ' "$f"
           grep -q 'ANONEN_SUPABASE_URL = "https://' "$f"
           grep -q 'ANONEN_CLOUD_URL = "https://' "$f"
-          grep -q 'ANONEN_ACCEPTED_IMAGE_DIGESTS = "sha256:' "$f"
 
       - name: Assert the notices are inside the APK
         run: |

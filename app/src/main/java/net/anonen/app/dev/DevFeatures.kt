@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import net.anonen.app.AnonenApp
 import net.anonen.app.asr.TranscriptionEngine
-import net.anonen.app.cloud.PlainUpload
 import net.anonen.app.history.HistoryEntry
 import net.anonen.app.settings.AnonenSettings
 import okhttp3.OkHttpClient
@@ -24,8 +23,6 @@ interface DevFeatures {
         settings: AnonenSettings,
         client: OkHttpClient?,
     ): TranscriptionEngine? = null
-
-    fun plainUpload(): PlainUpload? = null
 
     fun sendsWavToCloud(context: Context): Boolean = false
 
